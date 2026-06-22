@@ -1,5 +1,9 @@
 # sml-fmt
 
+> A pure Standard ML, deterministic, idempotent source code formatter.
+
+[![CI](https://github.com/sjqtentacles/sml-fmt/actions/workflows/ci.yml/badge.svg)](https://github.com/sjqtentacles/sml-fmt/actions)
+
 A deterministic **Standard ML source formatter** built on the
 [`sml-mlast`](https://github.com/sjqtentacles/sml-mlast) frontend. It parses
 source to an AST and re-renders it with fixed layout rules, so formatting is
@@ -17,6 +21,20 @@ Format.string "fun fact 0=1|fact n=n*fact(n-1)"
 ```sml
 val string : string -> string     (* format a source string *)
 val file   : string -> string     (* read a file, return formatted contents *)
+```
+
+## Install (smlpkg)
+
+```sh
+smlpkg add github.com/sjqtentacles/sml-fmt
+```
+
+or add it to your package's `sml.pkg`:
+
+```
+require {
+  github.com/sjqtentacles/sml-fmt
+}
 ```
 
 Layout rules (inherited from `sml-mlast`'s `PpAst`): infix / typed / `andalso`
