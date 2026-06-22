@@ -1,0 +1,9 @@
+(* MLB for the sml-fmt library: the vendored sml-mlast frontend plus the
+ * formatter. The dependency .mlb is brought in without a `local` wrapper so
+ * consumers (tests, examples) can use Parser/PpAst/Mlast alongside Format. *)
+$(SML_LIB)/basis/basis.mlb
+
+../lib/github.com/sjqtentacles/sml-mlast/sources.mlb
+
+fmt.sig
+fmt.sml
