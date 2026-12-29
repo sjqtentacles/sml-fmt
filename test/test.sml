@@ -75,6 +75,72 @@ struct
       val () = checkGolden "fully parenthesised arith"
                  ("val y=1+2*3", "val y = (1 + (2 * 3))\n")
 
+      (* the exact text, which must also be its own formatting *)
+      fun checkBoth name (s, expected) =
+        (checkGolden name (s, expected);
+         checkGolden (name ^ ", again") (expected, expected))
+
+      val () = section "operands keep their parentheses"
+      val () = checkBoth "if on the left"
+                 ("val x = (if a then 1 else 2) + 3",
+                  "val x = ((if a then 1 else 2) + 3)\n")
+      val () = checkBoth "case on the right"
+                 ("val x = 3 + (case a of b => 2)",
+                  "val x = (3 + (case a of b => 2))\n")
+      val () = checkBoth "typed fn"
+                 ("val x = (fn y => y) : int -> int",
+                  "val x = ((fn y => y) : int -> int)\n")
+      val () = checkBoth "raise before andalso"
+                 ("val x = (raise E) andalso b",
+                  "val x = ((raise E) andalso b)\n")
+      val () = checkBoth "handle"
+                 ("val x = (f y handle E => 1) + 2",
+                  "val x = ((f y handle E => 1) + 2)\n")
+      val () = checkBoth "typed while"
+                 ("val x = (while a do ()) : unit",
+                  "val x = ((while a do ()) : unit)\n")
+      val () = checkBoth "andalso binds tighter than orelse"
+                 ("val x = a orelse b andalso c orelse d",
+                  "val x = ((a orelse (b andalso c)) orelse d)\n")
+
+      val () = section "clause bodies and layered patterns"
+      val () = checkBoth "case before another clause"
+                 ("fun f 0 = (case x of 1 => 2 | _ => 3) | f n = n",
+                  "fun f 0 = (case x of 1 => 2 | _ => 3) | f n = n\n")
+      val () = checkBoth "fn before another clause"
+                 ("fun f 0 = (fn y => y) | f n = g",
+                  "fun f 0 = (fn y => y) | f n = g\n")
+      val () = checkBoth "handle before another clause"
+                 ("fun f 0 = (g () handle E => 1) | f n = n",
+                  "fun f 0 = (g () handle E => 1) | f n = n\n")
+      val () = checkBoth "as on the right of ::"
+                 ("fun f (x :: (r as (y :: _))) = r",
+                  "fun f (x :: (r as (y :: _))) = r\n")
+      val () = checkBoth "as on the left of ::"
+                 ("fun f ((r as (y :: _)) :: x) = r",
+                  "fun f ((r as (y :: _)) :: x) = r\n")
+
+      val () = section "op follows the fixity in scope"
+      val () = checkBoth "declared infix"
+                 ("infix 6 plus fun op plus (a, b) = a + b",
+                  "infix 6 plus\nfun op plus (a, b) = (a + b)\n")
+      val () = checkBoth "used as an argument"
+                 ("infix 6 plus val f = foldl op plus 0",
+                  "infix 6 plus\nval f = foldl op plus 0\n")
+      val () = checkBoth "not infix after the structure"
+                 ("structure S = struct infix 6 plus fun op plus (a, b) = a end fun plus (a, b) = b",
+                  "structure S = struct\n  infix 6 plus\n  fun op plus (a, b) = a\nend\nfun plus (a, b) = b\n")
+      val () = checkBoth "nonfix"
+                 ("nonfix div val x = div (6, 2)",
+                  "nonfix div\nval x = div (6, 2)\n")
+
+      val () = section "character escapes out of range raise Lexer.Lex"
+      fun raisesLex s = (ignore (fmt s); false) handle Lexer.Lex _ => true | _ => false
+      val () = check "\\999" (raisesLex "val s = \"\\999\"")
+      val () = check "\\256 in a character" (raisesLex "val c = #\"\\256\"")
+      val () = check "\\^1" (raisesLex "val s = \"\\^1\"")
+      val () = checkBoth "\\255" ("val s = \"\\255\"", "val s = \"\\255\"\n")
+
       val () = section "output shape"
       val () = check "newline-terminated"
                  (let val s = fmt "val x = 1"
