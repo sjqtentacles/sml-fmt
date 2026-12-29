@@ -82,6 +82,28 @@ struct
                      andalso String.sub (s, String.size s - 1) = #"\n"
                   end)
       val () = checkRaises "malformed raises" (fn () => fmt "val x = (")
+
+      val () = section "file"
+      (* A directory is a path that fails when opened or when read, depending
+         on the system. Open descriptors are counted through /dev/fd; where
+         that does not exist both counts are 0. *)
+      fun openFds () =
+        let
+          val d = OS.FileSys.openDir "/dev/fd"
+          fun count n =
+            case OS.FileSys.readDir d of NONE => n | SOME _ => count (n + 1)
+        in count 0 before OS.FileSys.closeDir d end
+        handle OS.SysErr _ => 0
+      fun failingReads 0 = true
+        | failingReads n =
+            ((ignore (Format.file "."); false) handle _ => true)
+            andalso failingReads (n - 1)
+      val before' = openFds ()
+      val () = check "unreadable file raises" (failingReads 20)
+      val () = check "unreadable file leaves no descriptor open"
+                 (openFds () <= before')
+      val () = checkRaises "missing file raises"
+                 (fn () => Format.file "no/such/file.sml")
     in () end
 
   fun run () = (reset (); runAll (); Harness.run ())

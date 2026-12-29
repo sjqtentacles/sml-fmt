@@ -52,7 +52,7 @@ make all-tests   # both compilers
 make example     # format a messy sample program
 ```
 
-Both compilers report `25 passed, 0 failed` with byte-identical output. The
+Both compilers report `28 passed, 0 failed` with byte-identical output. The
 suite is the idempotence property `fmt (fmt x) = fmt x` over a fixture corpus.
 
 ## Example
