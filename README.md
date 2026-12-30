@@ -12,9 +12,11 @@ no FFI: byte-identical under [MLton](http://mlton.org/) and
 [Poly/ML](https://www.polyml.org/).
 
 ```sml
-Format.string "fun fact 0=1|fact n=n*fact(n-1)"
-(* => "fun fact 0 = 1\n  | fact n = (n * fact (n - 1))\n" *)
+Format.string "fun fact 0=1(* base *)|fact n=n*fact(n-1)"
+(* => "fun fact 0 = 1 (* base *) | fact n = (n * fact (n - 1))\n" *)
 ```
+
+Comments are kept, each next to the token it was written next to.
 
 ## API
 
@@ -40,7 +42,17 @@ require {
 Layout rules (inherited from `sml-mlast`'s `PpAst`): infix / typed / `andalso`
 / `orelse` expressions are fully parenthesised, blocks (`struct`/`sig`/`let`/
 `local`) use 2-space indentation, one declaration per line, and the result is
-terminated by a single newline. `string` raises `Parser.Parse` / `Lexer.Lex`
+terminated by a single newline. A structure's signature ascription is written at
+the binding: `structure S : SIG = struct ... end`. Lines are not wrapped to a
+width, so a long expression stays on one long line.
+
+A comment that ends a line, or has a line to itself, still does after
+formatting; inside an expression this breaks the line there. The second and
+later lines of a comment are re-indented along with its first line; nothing else
+in it changes. Blank lines between a comment and its neighbours are kept as one
+blank line; all other blank lines are removed.
+
+`string` raises `Parser.Parse` / `Lexer.Lex`
 on malformed input.
 
 ## Build & test
@@ -52,9 +64,9 @@ make all-tests   # both compilers
 make example     # format a messy sample program
 ```
 
-Both compilers report `65 passed, 0 failed` with byte-identical output. The
+Both compilers report `138 passed, 0 failed` with byte-identical output. The
 suite is the idempotence property `fmt (fmt x) = fmt x` over a fixture corpus,
-plus exact renderings.
+the same corpus with a comment before every token, and exact renderings.
 
 ## Example
 
