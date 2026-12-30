@@ -5,5 +5,7 @@ $(SML_LIB)/basis/basis.mlb
 
 ../lib/github.com/sjqtentacles/sml-mlast/sources.mlb
 
+comments.sig
+comments.sml
 fmt.sig
 fmt.sml

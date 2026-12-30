@@ -5,8 +5,14 @@
    parenthesisation of infix/typed/andalso/orelse, 2-space block indentation,
    one declaration per line), terminated by a single newline.
 
+   Every comment is kept, next to the token it was written next to. One that
+   ends a line, or has a line to itself, still does. Blank lines between a
+   comment and its neighbours are kept as one; all others are removed. When a comment moves, its later
+   lines move with it.
+
    The defining property is idempotence: `string (string s) = string s`.
-   Raises Parser.Parse / Lexer.Lex on malformed input. *)
+   Raises Parser.Parse / Lexer.Lex on malformed input, and
+   Fail rather than return text whose tokens do not match the source's. *)
 
 signature FORMAT =
 sig

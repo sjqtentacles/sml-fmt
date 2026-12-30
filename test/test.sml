@@ -134,6 +134,128 @@ struct
                  ("nonfix div val x = div (6, 2)",
                   "nonfix div\nval x = div (6, 2)\n")
 
+      val () = section "comments"
+      fun lines ls = String.concatWith "\n" ls ^ "\n"
+      val () = checkBoth "above, beside and below"
+                 (lines ["(* head *)", "", "(* doc *)", "val x=1 (* one *)",
+                         "val y=2;(* two *)", "(* end *)"],
+                  lines ["(* head *)", "", "(* doc *)", "val x = 1 (* one *)",
+                         "val y = 2 (* two *)", "(* end *)"])
+      val () = checkBoth "nothing but a comment" ("(* a (* b *) *)", "(* a (* b *) *)\n")
+      val () = checkBoth "two declarations on a line"
+                 ("val x=1 (* one *) val y=2 (* two *)",
+                  "val x = 1 (* one *)\nval y = 2 (* two *)\n")
+      val () = checkBoth "inside an expression"
+                 ("val x = f (* a *) (b + 1 (* b *)) (* c *)",
+                  "val x = f (* a *) (b + 1 (* b *)) (* c *)\n")
+      val () = checkBoth "outside added parentheses"
+                 ("val x = (* a *) b + 1 (* c *)",
+                  "val x = (* a *) (b + 1) (* c *)\n")
+      val () = checkBoth "inside a type"
+                 ("type t = int (* i *) * string (* s *)",
+                  "type t = int (* i *) * string (* s *)\n")
+      val () = checkBoth "between arms"
+                 (lines ["fun f x = case x of", "  (* none *)", "  0 => 1 (* zero *)",
+                         "  (* some *)", "| n => n"],
+                  lines ["fun f x = case x of", "    (* none *)", "    0 => 1 (* zero *)",
+                         "    (* some *)", "    | n => n"])
+      val () = checkBoth "before let"
+                 (lines ["fun f x =", "  (* why *)", "  let", "    (* a *)",
+                         "    val a = 1", "  in", "    a (* b *)", "    (* c *)", "  end"],
+                  lines ["fun f x =", "    (* why *)", "    let", "      (* a *)",
+                         "      val a = 1", "    in", "      a (* b *)", "      (* c *)",
+                         "    end"])
+      val () = checkBoth "in empty blocks"
+                 (lines ["structure S = struct (* a *) end", "signature T = sig",
+                         "(* b *)", "end"],
+                  lines ["structure S = struct (* a *) end", "signature T = sig",
+                         "  (* b *)", "end"])
+      val () = checkBoth "later lines move with the first"
+                 (lines ["structure S = struct", "(* a", "     b", "", "   c *)",
+                         "val x = 1 end"],
+                  lines ["structure S = struct", "  (* a", "       b", "", "     c *)",
+                         "  val x = 1", "end"])
+      val () = checkBoth "comment openers in strings"
+                 ("val s = \"(* no *)\" (* yes \" *)", "val s = \"(* no *)\" (* yes \" *)\n")
+      val () = checkBoth "punned pattern and default fixity"
+                 ("infix (* a *) ++ (* b *) val {c (* c *), d} = r",
+                  "infix 0 (* a *) ++ (* b *)\nval {c = c (* c *), d = d} = r\n")
+      val () = checkBoth "parenthesised number" ("val x = f (~1) (* a *)", "val x = f ~1 (* a *)\n")
+      val () = checkBoth "functor argument"
+                 ("structure A = F (val x = (1) (* a *)) (* b *)",
+                  "structure A = F (struct\n  val x = 1 (* a *)\nend) (* b *)\n")
+
+      val () = checkBoth "nested functor arguments"
+                 ("structure A = F (structure B = G (val x = 1) (* B *)) (* A *)",
+                  lines ["structure A = F (struct", "  structure B = G (struct",
+                         "    val x = 1", "  end) (* B *)", "end) (* A *)"])
+      val () = checkBoth "nested functor arguments, closed together"
+                 ("structure A = F (structure B = G (val x = (1))) (* A *)",
+                  lines ["structure A = F (struct", "  structure B = G (struct",
+                         "    val x = 1", "  end)", "end) (* A *)"])
+
+      val () = section "unit as an operand"
+      val () = checkBoth "cons" ("val x = () :: xs", "val x = (() :: xs)\n")
+      val () = checkBoth "equals" ("val b = (* a *) () = x (* b *)",
+                                   "val b = (* a *) (() = x) (* b *)\n")
+      val () = checkBoth "typed pattern" ("val () : unit = f x", "val (() : unit) = f x\n")
+      val () = checkBoth "sequence"
+                 ("val x = let val () = f () in (); g () end",
+                  "val x = let\n  val () = f ()\nin\n  ((); g ())\nend\n")
+      val () = checkBoth "redundant parentheses" ("val x = (((()))) :: ((a))", "val x = (() :: a)\n")
+      val () = checkBoth "punned infix names"
+                 ("infix plus val {o, plus (* p *), ...} = r",
+                  "infix 0 plus\nval {o = op o, plus = op plus (* p *), ...} = r\n")
+
+      val () = section "an ascription stays at the binding"
+      val () = checkBoth "comment after the moved ascription"
+                 ("structure S = struct val x = 1 end : T (* S *)\n\nval y = 2",
+                  "structure S : T = struct\n  val x = 1\nend (* S *)\n\nval y = 2\n")
+      val () = checkBoth "with comments"
+                 ("structure S (* a *) :> T (* b *) = struct (* c *) end (* d *)",
+                  "structure S (* a *) :> T (* b *) = struct (* c *) end (* d *)\n")
+      val () = checkBoth "written after the body"
+                 ("structure S = A : T", "structure S : T = A\n")
+      val () = checkBoth "nested, with where and and"
+                 (lines ["structure S : T where type t = int = struct",
+                         "structure U : V = W and X = Y : Z end"],
+                  lines ["structure S : T where type t = int = struct",
+                         "  structure U : V = W", "  and X : Z = Y", "end"])
+
+      (* every program of the corpus with a numbered comment, set off by each
+         kind of white space in turn, before every token *)
+      val () = section "a comment before every token"
+      fun commented s =
+        let
+          fun starts (i, acc) =
+            if i >= String.size s then Vector.fromList (List.rev acc)
+            else starts (i + 1, if String.sub (s, i) = #"\n" then i + 1 :: acc else acc)
+          val lineAt = starts (0, [0])
+          fun at (i, white) =
+            String.concat [String.str (String.sub (white, 0)), "(*#", Int.toString i, "*)",
+                           String.str (String.sub (white, 1))]
+          fun go (_, prev, []) = [String.extract (s, prev, NONE)]
+            | go (i, prev, (_, {lo = {line, col}, ...} : Pos.span) :: rest) =
+                let
+                  val lo = Vector.sub (lineAt, line) + col
+                  val white = List.nth (["  ", " \n", "\n ", "\n\n"], i mod 4)
+                in String.substring (s, prev, lo - prev) :: at (i, white)
+                   :: go (i + 1, lo, rest) end
+        in String.concat (go (0, 0, Lexer.tokenize s)) end
+      fun numbers s =
+        List.map (fn w => hd (String.fields (fn c => c = #"*") w))
+                 (tl (String.fields (fn c => c = #"#") s))
+      fun checkAll (name, s) =
+        let
+          val src = commented s
+          val out = fmt src
+        in
+          check name (numbers out = numbers src andalso fmt out = out
+                      andalso Ast.eraseProgram (Parser.parseString out)
+                              = Ast.eraseProgram (Parser.parseString s))
+        end
+      val () = List.app checkAll corpus
+
       val () = section "character escapes out of range raise Lexer.Lex"
       fun raisesLex s = (ignore (fmt s); false) handle Lexer.Lex _ => true | _ => false
       val () = check "\\999" (raisesLex "val s = \"\\999\"")

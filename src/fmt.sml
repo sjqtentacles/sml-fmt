@@ -2,7 +2,9 @@
 
 structure Format :> FORMAT =
 struct
-  fun string s = PpAst.ppProgram (Parser.parseString s) ^ "\n"
+  fun string s =
+    FmtComments.restore
+      { source = s, printed = PpAst.ppProgram (Parser.parseString s) }
 
   fun file path =
     let
