@@ -72,36 +72,188 @@ struct
 
       val () = section "exact renderings"
       val () = checkGolden "trims + canonicalises" ("val   x=1", "val x = 1\n")
-      val () = checkGolden "fully parenthesised arith"
-                 ("val y=1+2*3", "val y = (1 + (2 * 3))\n")
+      val () = checkGolden "arith without parentheses"
+                 ("val y=1+2*3", "val y = 1 + 2 * 3\n")
 
       (* the exact text, which must also be its own formatting *)
       fun checkBoth name (s, expected) =
         (checkGolden name (s, expected);
          checkGolden (name ^ ", again") (expected, expected))
 
-      val () = section "operands keep their parentheses"
+      val () = section "operands keep the parentheses they need"
       val () = checkBoth "if on the left"
                  ("val x = (if a then 1 else 2) + 3",
-                  "val x = ((if a then 1 else 2) + 3)\n")
+                  "val x = (if a then 1 else 2) + 3\n")
       val () = checkBoth "case on the right"
                  ("val x = 3 + (case a of b => 2)",
-                  "val x = (3 + (case a of b => 2))\n")
+                  "val x = 3 + (case a of b => 2)\n")
       val () = checkBoth "typed fn"
                  ("val x = (fn y => y) : int -> int",
-                  "val x = ((fn y => y) : int -> int)\n")
+                  "val x = (fn y => y) : int -> int\n")
       val () = checkBoth "raise before andalso"
                  ("val x = (raise E) andalso b",
-                  "val x = ((raise E) andalso b)\n")
+                  "val x = (raise E) andalso b\n")
       val () = checkBoth "handle"
                  ("val x = (f y handle E => 1) + 2",
-                  "val x = ((f y handle E => 1) + 2)\n")
+                  "val x = (f y handle E => 1) + 2\n")
       val () = checkBoth "typed while"
                  ("val x = (while a do ()) : unit",
-                  "val x = ((while a do ()) : unit)\n")
+                  "val x = (while a do ()) : unit\n")
       val () = checkBoth "andalso binds tighter than orelse"
                  ("val x = a orelse b andalso c orelse d",
-                  "val x = ((a orelse (b andalso c)) orelse d)\n")
+                  "val x = a orelse b andalso c orelse d\n")
+
+      val () = section "parentheses that are needed"
+      val () = checkBoth "precedence"
+                 ("val a = (a + b) * c - (d - e) - f",
+                  "val a = (a + b) * c - (d - e) - f\n")
+      val () = checkBoth "arguments"
+                 ("val b = f (g x) (h y) (fn z => z)",
+                  "val b = f (g x) (h y) (fn z => z)\n")
+      val () = checkBoth "right-associative"
+                 ("val c = (a :: b) :: c :: d",
+                  "val c = (a :: b) :: c :: d\n")
+      val () = checkBoth "same precedence on the right"
+                 ("val x = \"a\" ^ (\"b\" ^ \"c\")",
+                  "val x = \"a\" ^ (\"b\" ^ \"c\")\n")
+      val () = checkBoth "comparison of comparisons"
+                 ("val t = a < (c < d)",
+                  "val t = a < (c < d)\n")
+      val () = checkBoth "andalso on the right of andalso"
+                 ("val w = a andalso (b andalso c)",
+                  "val w = a andalso (b andalso c)\n")
+      val () = checkBoth "orelse under andalso"
+                 ("val x = (a orelse b) andalso c",
+                  "val x = (a orelse b) andalso c\n")
+      val () = checkBoth "a function that is applied"
+                 ("val v = (fn x => x) 1",
+                  "val v = (fn x => x) 1\n")
+      val () = checkBoth "declared infix"
+                 ("infixr 5 +++\ninfix 7 **\nval l = a +++ b +++ c\nval m = (a +++ b) +++ c\nval n = a + b ** c + (a + b) ** c",
+                  "infixr 5 +++\ninfix 7 **\nval l = a +++ b +++ c\nval m = (a +++ b) +++ c\nval n = a + b ** c + (a + b) ** c\n")
+      val () = checkBoth "a case before the next arm"
+                 ("val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => 5",
+                  "val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => 5\n")
+      val () = checkBoth "patterns"
+                 ("fun f (x :: xs) (SOME y) (l as z :: _) (n : int) = x",
+                  "fun f (x :: xs) (SOME y) (l as z :: _) (n : int) = x\n")
+
+      val () = section "parentheses that are not needed"
+      val () = checkBoth "around a condition"
+                 ("val e = if (a) then (b) else (c)",
+                  "val e = if a then b else c\n")
+      val () = checkBoth "around a whole expression"
+                 ("val f = (a + b)",
+                  "val f = a + b\n")
+      val () = checkBoth "around an argument"
+                 ("val b = f (x) ((y)) (g z)",
+                  "val b = f x y (g z)\n")
+      val () = checkBoth "after raise"
+                 ("val g = raise (Fail \"x\")",
+                  "val g = raise Fail \"x\"\n")
+      val () = checkBoth "around a call that is an operand"
+                 ("val h = (f x) + (#1 p)",
+                  "val h = f x + #1 p\n")
+      val () = checkBoth "around a tuple"
+                 ("val i = ((a, b))",
+                  "val i = (a, b)\n")
+      val () = checkBoth "in a list and a record"
+                 ("val r = [(a + b), {c = (d + e)}]",
+                  "val r = [a + b, {c = d + e}]\n")
+      val () = checkBoth "before handle"
+                 ("val p = (f x) handle E => (0)",
+                  "val p = f x handle E => 0\n")
+      val () = checkBoth "around a case"
+                 ("val t = (case x of 1 => 2 | _ => 3)",
+                  "val t = case x of 1 => 2 | _ => 3\n")
+      val () = checkBoth "in a while"
+                 ("val y = while (i < n) do (i := i + 1)",
+                  "val y = while i < n do i := i + 1\n")
+      val () = checkBoth "in patterns"
+                 ("fun f ([]) = (0) | f ((x) :: _) = x\nval g = case l of (x :: _) => x | (SOME y) :: _ => y",
+                  "fun f [] = 0 | f (x :: _) = x\nval g = case l of x :: _ => x | SOME y :: _ => y\n")
+      val () = checkBoth "none are added"
+                 ("val u = fn x => case x of 1 => 2 | _ => case y of 3 => 4 | _ => 5",
+                  "val u = fn x => case x of 1 => 2 | _ => case y of 3 => 4 | _ => 5\n")
+
+      val () = section "parentheses of the source that stay"
+      val () = checkBoth "around an operand that is an operator expression"
+                 ("val j = (a * b) + c - (d div e)",
+                  "val j = (a * b) + c - (d div e)\n")
+      val () = checkBoth "andalso under orelse"
+                 ("val k = (a andalso b) orelse (c andalso d) orelse e",
+                  "val k = (a andalso b) orelse (c andalso d) orelse e\n")
+      val () = checkBoth "the left of a comparison"
+                 ("val t = (a < b) = (c < d)",
+                  "val t = (a < b) = (c < d)\n")
+      val () = checkBoth "a type"
+                 ("val m = (x : int)\nval h = fn (x : int) => x\nval i : int = 1",
+                  "val m = (x : int)\nval h = fn (x : int) => x\nval i : int = 1\n")
+      val () = checkBoth "a case in the last arm"
+                 ("val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => (case z of _ => 5)",
+                  "val u = fn 1 => (case y of 2 => 3 | _ => 4) | _ => (case z of _ => 5)\n")
+      val () = checkBoth "after as"
+                 ("fun j (l as (x :: _)) = x",
+                  "fun j (l as (x :: _)) = x\n")
+      val () = checkBoth "an infix pattern that is an operand"
+                 ("fun f ((x, y) :: (z :: zs)) = x",
+                  "fun f ((x, y) :: (z :: zs)) = x\n")
+
+      val () = section "operators that another file declares"
+      val () = checkBoth "an operand"
+                 ("val p = (a ++ b) + c - (d ++ e)",
+                  "val p = (a ++ b) + c - (d ++ e)\n")
+      val () = checkBoth "the function"
+                 ("val n = (f ++ g) x",
+                  "val n = (f ++ g) x\n")
+      val () = checkBoth "an argument"
+                 ("val s = x |> (f y) |> g",
+                  "val s = x |> (f y) |> g\n")
+      val () = checkBoth "op"
+                 ("val q = foldl (op ++) z xs\nval r = op ++ (a, b)",
+                  "val q = foldl op ++ z xs\nval r = op ++ (a, b)\n")
+      val () = checkBoth "op on a name"
+                 ("val q = foldl (op plus) z xs",
+                  "val q = foldl op plus z xs\n")
+
+      val () = section "found in review"
+      val () = checkBoth "equal precedence, mixed associativity: none added"
+                 ("infixr 6 ^^\nval s = a ^ b $$ c ^^ d\nval t = (a ^^ b) ^ c ^^ (d ^ e)",
+                  "infixr 6 ^^\nval s = a ^ b $$ c ^^ d\nval t = (a ^^ b) ^ c ^^ (d ^ e)\n")
+      val () = checkBoth "op on names that a declaration binds"
+                 ("fun op dv (a, b) = a\nexception op dv\ndatatype t = op dv of int | Other\nval op dv as y = 1",
+                  "fun op dv (a, b) = a\nexception op dv\ndatatype t = op dv of int | Other\nval op dv as y = 1\n")
+      val () = checkBoth "a star beside a parenthesis"
+                 ("nonfix *\nval x = f ( * (1, 2)) (h, op * )",
+                  "nonfix *\nval x = f ( * (1, 2)) (h, op * )\n")
+      val () = checkBoth "before handle and before a type"
+                 ("val z = (a + b) handle E => 0\nval w = (a andalso b) : bool",
+                  "val z = (a + b) handle E => 0\nval w = (a andalso b) : bool\n")
+      val () = checkBoth "a case that ends a fun"
+                 ("fun f 0 = (case x of 1 => 2) | f n = (case n of _ => 4)",
+                  "fun f 0 = (case x of 1 => 2) | f n = (case n of _ => 4)\n")
+
+      val () = section "op, ! and ~"
+      val () = checkBoth "no op on a name that is not infix"
+                 ("val d = !y + ~ x + (! (!z)) + ~1",
+                  "val d = !y + ~x + !(!z) + ~1\n")
+      val () = checkBoth "before a symbol or a number"
+                 ("val d = ! #1 q + ~ 1",
+                  "val d = ! #1 q + ~ 1\n")
+      val () = checkBoth "op on an operator"
+                 ("val r = (op +) (1, 2) + foldl op * 1 xs",
+                  "val r = op + (1, 2) + foldl op * 1 xs\n")
+      val () = checkBoth "as an argument"
+                 ("val q = map ~ xs",
+                  "val q = map ~ xs\n")
+
+      val () = section "record patterns and let bodies"
+      val () = checkBoth "short fields"
+                 ("fun k {a, b = c, d = d, ...} = a",
+                  "fun k {a, b = c, d = d, ...} = a\n")
+      val () = checkBoth "several expressions in a let"
+                 ("val x = let val a = 1 in (print \"a\"; (print \"b\"); a) end",
+                  "val x = let\n  val a = 1\nin\n  print \"a\";\n  print \"b\";\n  a\nend\n")
 
       val () = section "clause bodies and layered patterns"
       val () = checkBoth "case before another clause"
@@ -123,7 +275,7 @@ struct
       val () = section "op follows the fixity in scope"
       val () = checkBoth "declared infix"
                  ("infix 6 plus fun op plus (a, b) = a + b",
-                  "infix 6 plus\nfun op plus (a, b) = (a + b)\n")
+                  "infix 6 plus\nfun op plus (a, b) = a + b\n")
       val () = checkBoth "used as an argument"
                  ("infix 6 plus val f = foldl op plus 0",
                   "infix 6 plus\nval f = foldl op plus 0\n")
@@ -148,9 +300,9 @@ struct
       val () = checkBoth "inside an expression"
                  ("val x = f (* a *) (b + 1 (* b *)) (* c *)",
                   "val x = f (* a *) (b + 1 (* b *)) (* c *)\n")
-      val () = checkBoth "outside added parentheses"
+      val () = checkBoth "around an operator"
                  ("val x = (* a *) b + 1 (* c *)",
-                  "val x = (* a *) (b + 1) (* c *)\n")
+                  "val x = (* a *) b + 1 (* c *)\n")
       val () = checkBoth "inside a type"
                  ("type t = int (* i *) * string (* s *)",
                   "type t = int (* i *) * string (* s *)\n")
@@ -184,7 +336,7 @@ struct
                  ("val s = \"(* no *)\" (* yes \" *)", "val s = \"(* no *)\" (* yes \" *)\n")
       val () = checkBoth "punned pattern and default fixity"
                  ("infix (* a *) ++ (* b *) val {c (* c *), d} = r",
-                  "infix 0 (* a *) ++ (* b *)\nval {c = c (* c *), d = d} = r\n")
+                  "infix 0 (* a *) ++ (* b *)\nval {c (* c *), d} = r\n")
       val () = checkBoth "parenthesised number" ("val x = f (~1) (* a *)", "val x = f ~1 (* a *)\n")
       val () = checkBoth "functor argument"
                  ("structure A = F (val x = (1) (* a *)) (* b *)",
@@ -200,17 +352,17 @@ struct
                          "    val x = 1", "  end)", "end) (* A *)"])
 
       val () = section "unit as an operand"
-      val () = checkBoth "cons" ("val x = () :: xs", "val x = (() :: xs)\n")
+      val () = checkBoth "cons" ("val x = () :: xs", "val x = () :: xs\n")
       val () = checkBoth "equals" ("val b = (* a *) () = x (* b *)",
-                                   "val b = (* a *) (() = x) (* b *)\n")
-      val () = checkBoth "typed pattern" ("val () : unit = f x", "val (() : unit) = f x\n")
+                                   "val b = (* a *) () = x (* b *)\n")
+      val () = checkBoth "typed pattern" ("val () : unit = f x", "val () : unit = f x\n")
       val () = checkBoth "sequence"
                  ("val x = let val () = f () in (); g () end",
-                  "val x = let\n  val () = f ()\nin\n  ((); g ())\nend\n")
-      val () = checkBoth "redundant parentheses" ("val x = (((()))) :: ((a))", "val x = (() :: a)\n")
+                  "val x = let\n  val () = f ()\nin\n  ();\n  g ()\nend\n")
+      val () = checkBoth "redundant parentheses" ("val x = (((()))) :: ((a))", "val x = () :: a\n")
       val () = checkBoth "punned infix names"
                  ("infix plus val {o, plus (* p *), ...} = r",
-                  "infix 0 plus\nval {o = op o, plus = op plus (* p *), ...} = r\n")
+                  "infix 0 plus\nval {o, plus (* p *), ...} = r\n")
 
       val () = section "an ascription stays at the binding"
       val () = checkBoth "comment after the moved ascription"
@@ -249,7 +401,7 @@ struct
                          "      | _ => 3", "val x =", "  (a;", "", "   b)", "val y =",
                          "  [1,", "", "   2]"])
       val () = checkBoth "but not inside other expressions"
-                 ("val x =\n\n  f\n\n  a\n\n  +\n\n  b", "val x =\n  (f a + b)\n")
+                 ("val x =\n\n  f\n\n  a\n\n  +\n\n  b", "val x =\n  f a + b\n")
       val () = checkBoth "after a structure whose ascription moves"
                  ("structure S = A : T\n\nval x = 1", "structure S : T = A\n\nval x = 1\n")
 
@@ -283,14 +435,15 @@ struct
       val () = checkBoth "an application"
                  ("val result = List.foldl (fn (item, total) => total + weightOf item * countOf item) initialTotal (itemsOf order)",
                   lines ["val result =",
-                         "  List.foldl (fn (item, total) => (total + (weightOf item * countOf item)))",
+                         "  List.foldl (fn (item, total) => total + weightOf item * countOf item)",
                          "    initialTotal (itemsOf order)"])
       val () = checkBoth "a chain of operators"
                  ("val ready = isConnected client andalso hasCapacity server andalso not (isDraining server) andalso isAllowed user",
                   lines ["val ready =",
-                         "  (((isConnected client andalso hasCapacity server)",
-                         "   andalso not (isDraining server))",
-                         "   andalso isAllowed user)"])
+                         "  isConnected client",
+                         "  andalso hasCapacity server",
+                         "  andalso not (isDraining server)",
+                         "  andalso isAllowed user"])
       val () = checkBoth "nested calls"
                  ("val lenlo = String.implode (List.tabulate (8, fn i => Char.chr (Word64.toInt (Word64.andb (Word64.>> (bitlen, Word.fromInt (56 - i * 8)), 0wxff)))))",
                   lines ["val lenlo =",
@@ -298,7 +451,7 @@ struct
                          "    (List.tabulate (8, fn i =>",
                          "         Char.chr (Word64.toInt (Word64.andb",
                          "                                   (Word64.>>",
-                         "                                      (bitlen, Word.fromInt (56 - (i * 8))),",
+                         "                                      (bitlen, Word.fromInt (56 - i * 8)),",
                          "                                    0wxff)))))"])
       val () = checkBoth "a function whose head does not fit"
                  ("val processAllIncomingRequests = fn Request {method = method, path = path, body = body} => method",
@@ -307,8 +460,8 @@ struct
       val () = checkBoth "if and else if"
                  ("fun classify n = if n < smallestAcceptedValue then reject n else if n > largestAcceptedValue then reject (n - 1) else accept n",
                   lines ["fun classify n =",
-                         "  if (n < smallestAcceptedValue) then reject n",
-                         "  else if (n > largestAcceptedValue) then reject (n - 1)",
+                         "  if n < smallestAcceptedValue then reject n",
+                         "  else if n > largestAcceptedValue then reject (n - 1)",
                          "  else accept n"])
       val () = checkBoth "a case with handle"
                  ("fun load path = (case readConfiguration path of SOME text => parse text | NONE => defaultConfiguration) handle IO.Io _ => fallback",
@@ -388,18 +541,20 @@ struct
          wherever that is allowed. *)
       val () = section "stable at every width"
       fun fmtAt width s =
-        let val program = Parser.parseString s
+        let val program = PpAst.mark (PpAst.hints s) (Parser.parseString s)
         in
           FmtLayout.program
             { width = width, program = program,
-              pieces = FmtComments.attach { source = s, printed = PpAst.ppProgram program } }
+              pieces = FmtComments.attach { source = s, printed = PpAst.ppMarked program } }
         end
       fun checkWidths (name, s) =
         let
           val tree = Ast.eraseProgram (Parser.parseString s)
           (* the tokens as printed, which are one word each *)
           val words = List.map #text (FmtComments.attach
-                        { source = s, printed = PpAst.ppProgram (Parser.parseString s) })
+                        { source = s,
+                          printed = PpAst.ppMarked (PpAst.mark (PpAst.hints s)
+                                                               (Parser.parseString s)) })
           fun broken k =
             let
               fun go (_, []) = []

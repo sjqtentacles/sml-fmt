@@ -1,7 +1,7 @@
 (* layout.sml - see layout.sig
 
-   A walk over the Ast that takes the printed tokens one by one, in the order in
-   which PpAst wrote them, and puts optional line breaks between them. `gap`
+   A walk over the Ast, as PpAst.mark has marked it, that takes the printed
+   tokens one by one, in the order in which PpAst wrote them, and puts optional line breaks between them. `gap`
    describes the space before the next token, `tok` is the token itself; each
    token needs one call of either, in this order.
 
@@ -331,14 +331,15 @@ struct
          operator is broken at the same column, so a long chain stays flat.
          `chain` tells whether this is such an operand. *)
       fun infixed chain (l, r) =
-        parens (fn () =>
-          let
-            val a = l ()
-            val g = gap ()
-            val s = tok ()
-            val b = after r
-            val d = D.group (D.cat [a, soft g, s, b])
-          in if chain then d else D.align d end)
+        let
+          val a = l ()
+          val g = gap ()
+          (* a chain of `andalso` or of `orelse` is broken before each or none *)
+          val together = chain andalso (sees T.ANDALSO orelse sees T.ORELSE)
+          val s = tok ()
+          val b = after r
+          val d = D.cat [a, soft g, s, b]
+        in if together then d else if chain then D.group d else D.align (D.group d) end
 
       (* ---- patterns ---- *)
 
@@ -355,17 +356,20 @@ struct
             PWild => tok ()
           | PVar _ => name ()
           | PLit _ => tok ()
+          | PTuple [p] => parens (aligned (fn () => pat p))
           | PTuple ps => tuple (List.all smallPats ps) (List.map (fn p => fn () => pat p) ps)
           | PList ps => list (List.all smallPats ps) (List.map (fn p => fn () => pat p) ps)
           | PRecord (fs, flexible) =>
               record (List.map (fn (_, p) => fn () =>
-                                  D.cat [tok (), then' T.EQUALS, after (fn () => pat p)]) fs
+                                  case patNode p of
+                                      PVar "" => tok ()    (* the label alone *)
+                                    | _ => D.cat [tok (), then' T.EQUALS,
+                                                  after (fn () => pat p)]) fs
                       @ (if flexible then [tok] else []))
-          | PCon (_, p) => D.cat [name (), flexed arg (fn () => patAtom p)]
+          | PCon (_, p) => D.cat [name (), flexed arg (fn () => pat p)]
           | PInfix _ => patInfix false p
-          | PTyped (p, t) =>
-              parens (aligned (fn () => D.cat [patOperand p, colonTy t]))
-          | PAs (_, p) => D.cat [name (), then' T.AS, after (fn () => patAtom p)]
+          | PTyped (p, t) => let val a = pat p in D.cat [a, colonTy t] end
+          | PAs (_, p) => D.cat [name (), then' T.AS, after (fn () => pat p)]
       and patInfix chain p =
         case patNode p of
             PInfix (oper, l, r) =>
@@ -374,16 +378,9 @@ struct
                   case patNode p of
                       PInfix (oper', _, _) =>
                         if oper = oper' then patInfix true p else pat p
-                    | _ => D.align (patOperand p)
+                    | _ => D.align (pat p)
               in infixed chain (operand l, operand r) end
           | _ => pat p
-      and patAtom p =
-        case patNode p of
-            PCon _ => parens (aligned (fn () => pat p))
-          | PAs _ => parens (aligned (fn () => pat p))
-          | _ => pat p
-      and patOperand p =
-        case patNode p of PAs _ => parens (aligned (fn () => pat p)) | _ => pat p
 
       (* ---- expressions ---- *)
 
@@ -398,18 +395,12 @@ struct
           | EList es => List.all smallExp es
           | _ => smallExp e
 
-      (* `case` and the like, which PpAst writes in parentheses in places where
-         they could take in what follows *)
-      fun open' e =
-        case expNode e of ECase _ => true | EFn _ => true | EHandle _ => true | _ => false
-      fun atomic e =
-        case expNode e of
-            EApp _ => false | ERaise _ => false | EIf _ => false | EWhile _ => false
-          | _ => not (open' e)
+      (* what the parentheses that PpAst.mark has put around `e` hold *)
+      fun bare e = case expNode e of ESeq [x] => x | _ => e
 
       (* May a binding or an arm end its first line with the start of `e`? *)
       fun hugs e =
-        case expNode e of
+        case expNode (bare e) of
             ELet _ => true | ECase _ => true | EFn _ => true
           | ELit _ => true    (* a string of several lines *)
           | _ => false
@@ -442,27 +433,30 @@ struct
               record (List.map (fn (_, e) => fn () =>
                                   D.cat [tok (), then' T.EQUALS,
                                          result { by = 2, stay = 0 } exp e]) fs)
+          (* the operand or argument in parentheses. The lines of a function
+             start from the indentation of the line it begins on. *)
+          | ESeq [e] =>
+              parens (fn () => case expNode e of EFn [_] => inner e | _ => exp e)
           | ESeq es =>
               items { opens = T.LPAREN, separator = T.SEMICOLON, shuts = T.RPAREN,
                       small = false } (List.map (fn e => fn () => exp e) es)
           | EInfix (":=", l, r) =>
-              parens (aligned (fn () =>
-                let
-                  val a = operand l
-                  val s = thenAny ()
-                  val b = result { by = 2, stay = 0 } operand r
-                in D.cat [a, s, b] end))
+              let
+                val a = operand l
+                val s = thenAny ()
+                val b = result { by = 2, stay = 0 } operand r
+              in D.cat [a, s, b] end
           | EInfix _ => infixExp false e
           | EAndalso _ => infixExp false e
           | EOrelse _ => infixExp false e
-          | ETyped (e, t) => parens (aligned (fn () => D.cat [operand e, colonTy t]))
+          | ETyped (e, t) => let val a = operand e in D.cat [a, colonTy t] end
           | EApp _ => application e
-          | ERaise e => D.cat [want T.RAISE, after (fn () => closed e)]
+          | ERaise e => D.cat [want T.RAISE, after (fn () => inner e)]
           | EIf _ => D.align (D.group (D.cat (conditional e)))
           | EWhile (c, b) =>
               let
-                val a = D.cat [want T.WHILE, after (fn () => D.align (closed c)), then' T.DO]
-              in D.cat [a, flexed { hug = never, by = 2, stay = 0 } (fn () => closed b)] end
+                val a = D.cat [want T.WHILE, after (fn () => D.align (inner c)), then' T.DO]
+              in D.cat [a, flexed { hug = never, by = 2, stay = 0 } (fn () => inner b)] end
           | ECase (e, ms) =>
               let
                 val a = D.whole (D.cat [want T.CASE, after (fn () => exp e), then' T.OF])
@@ -490,16 +484,21 @@ struct
                 val b = block' ds
                 val i = blockEnd (true, T.IN)
                 val g = line (gap ())
-                val c = inner body
+                (* several expressions, each on a line of its own *)
+                val c =
+                  case expNode body of
+                      ESeq (es as _ :: _ :: _) =>
+                        D.cat (each (fn () => let val s = then' T.SEMICOLON
+                                              in D.cat [s, line (gap ())] end)
+                                    exp es)
+                    | _ => inner body
                 val z = blockEnd (true, T.END)
               in D.cat [a, b, i, D.nest (2, D.cat [g, c]), z] end
 
-      (* the operand or argument in parentheses. The lines of a function start
-         from the indentation of the line it begins on. *)
-      and enclosed e =
-        parens (fn () => case expNode e of EFn [_] => inner e | _ => exp e)
       and atom e =
-        if endsInFn e then inner e else if atomic e then exp e else enclosed e
+        case expNode e of
+            ESeq [_] => inner e
+          | _ => if endsInFn e then inner e else exp e
       (* The function stays on the line of the other items if its head fits, and
          its lines start from the indentation of that line. *)
       and withFn es =
@@ -516,7 +515,6 @@ struct
                 in D.cat [s, flexBlank { hug = hug, by = 0, stay = 0 } (g, d)] :: go es end
           val c = go (tl es)
         in D.cat (a :: b :: c @ [then' T.RPAREN]) end
-      and closed e = if open' e then enclosed e else inner e
       and operand e =
         case expNode e of
             EApp _ => exp e
@@ -530,7 +528,9 @@ struct
           val f = atom f
         in D.cat (f :: List.map (fn x =>
                      let
-                       val function = case expNode x of EFn [_] => true | _ => endsInFn x
+                       val function = case expNode (bare x) of
+                                          EFn [_] => true
+                                        | _ => endsInFn x
                        val how = { hug = if function then always else near,
                                    by = 2, stay = 2 }
                      in flexed how (fn () => atom x) end) args) end
@@ -562,16 +562,16 @@ struct
             EIf (c, a, b) =>
               let
                 val i = want T.IF
-                val c = after (fn () => D.align (closed c))
+                val c = after (fn () => D.align (inner c))
                 val t = then' T.THEN
-                val a = flexed { hug = never, by = 2, stay = 0 } (fn () => closed a)
+                val a = flexed { hug = never, by = 2, stay = 0 } (fn () => inner a)
                 val g = gap ()
                 val g = softIf (asks g) g
                 val l = want T.ELSE
                 val b =
                   case expNode b of
                       EIf _ => let val s = glue (gap ()) in s :: conditional b end
-                    | _ => [flexed { hug = never, by = 2, stay = 0 } (fn () => closed b)]
+                    | _ => [flexed { hug = never, by = 2, stay = 0 } (fn () => inner b)]
               in i :: c :: t :: a :: g :: l :: b end
           | _ => [inner e]
 
@@ -592,7 +592,7 @@ struct
               val base = if null (tl ms) andalso bar = 1 then 0 else bar + 2
               val head = D.cat [a, s]
               val head = if bar = 1 then D.whole head else head
-            in D.nest (base, D.cat [head, result { by = 2, stay = 0 } closed e]) end
+            in D.nest (base, D.cat [head, result { by = 2, stay = 0 } inner e]) end
           fun go [] = []
             | go (m :: ms) =
                 let
@@ -720,16 +720,16 @@ struct
         let
           val several = not (null (tl clauses))
           val base = if several then 4 else 0
-          fun clause body { pats, ret, body = e } =
+          fun clause { pats, ret, body = e } =
             let
               val n = name ()
               val ps = List.map (fn p => flexed { hug = near, by = 4, stay = 4 }
-                                                (fn () => patAtom p)) pats
+                                                (fn () => pat p)) pats
               val r = case ret of SOME t => colonTy t | NONE => D.empty
               val s = then' T.EQUALS
             in
               D.nest (base, D.cat [n, D.cat ps, r, s,
-                                   result { by = 2, stay = 0 } body e])
+                                   result { by = 2, stay = 0 } inner e])
             end
           fun go [] = []
             | go (c :: cs) =
@@ -737,9 +737,9 @@ struct
                   val g = gap ()
                   val s = want T.BAR
                   val sp = D.nest (base, glue (gap ()))
-                  val d = clause (if null cs then inner else closed) c
+                  val d = clause c
                 in (g, D.cat [s, sp, d]) :: go cs end
-          val first = clause (if several then closed else inner) (hd clauses)
+          val first = clause (hd clauses)
           val rest = go (tl clauses)
           val broken = List.exists (fn (g, _) => asks g) rest
         in

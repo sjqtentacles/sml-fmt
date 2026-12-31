@@ -13,7 +13,7 @@ no FFI: byte-identical under [MLton](http://mlton.org/) and
 
 ```sml
 Format.string "fun fact 0=1(* base *)|fact n=n*fact(n-1)"
-(* => "fun fact 0 = 1 (* base *) | fact n = (n * fact (n - 1))\n" *)
+(* => "fun fact 0 = 1 (* base *) | fact n = n * fact (n - 1)\n" *)
 ```
 
 Comments are kept, each next to the token it was written next to.
@@ -41,11 +41,45 @@ require {
 
 ## Layout rules
 
-Infix / typed / `andalso` / `orelse` expressions are fully parenthesised (as
-`sml-mlast`'s `PpAst` writes them), blocks (`struct`/`sig`/`let`/`local`) use
-2-space indentation, there is one declaration per line, and the result is
-terminated by a single newline. A structure's signature ascription is written at
-the binding: `structure S : SIG = struct ... end`.
+Blocks (`struct`/`sig`/`let`/`local`) use 2-space indentation, there is one
+declaration per line, and the result is terminated by a single newline. A
+structure's signature ascription is written at the binding:
+`structure S : SIG = struct ... end`.
+
+**Parentheses.** The formatter adds them only around an `if`, `case`, `fn`,
+`raise`, `while` or `handle` that stands inside another expression without
+them. It removes those that group
+nothing: around a name or a constant, a whole condition, argument, right-hand
+side or list item, and around a call with one argument.
+
+```sml
+if (n > 0) then (f (x)) + 1 else (g y)     (* before *)
+if n > 0 then f x + 1 else g y             (* after *)
+```
+
+Parentheses that the source has stay in these places, needed or not:
+
+- around an operand of an infix operator, `andalso` or `orelse`, if the operand
+  is itself such an expression or a call with two or more arguments:
+  `(a * b) + c`, `(p andalso q) orelse r`, `(f x y) + 1`;
+- around such an expression before `handle` or `: ty`;
+- around `e : ty` and `p : ty`;
+- around a `case`, `fn` or `handle` that is the last arm of a match or the last
+  clause of a `fun`;
+- around a pattern after `as`.
+
+A file is formatted on its own. An infix operator that another file declares
+looks like an ordinary name, so `(a ++ b) + c` reads as a call of `a`. The
+parentheses and the `op`s of the source are what keep such code correct, which
+is why those above stay.
+
+**`op`, `!` and `~`.** `op` stays where the source has it and is added before a
+name that is infix at that point. `!x` and `~x` are written without a space.
+
+**Record patterns.** `{a, b}` stays short; it is not written as `{a = a, b = b}`.
+
+**Sequences.** The expressions of `let ... in a; b end` go on a line each,
+without parentheses.
 
 **Long lines.** Lines are broken to fit 80 columns. A name, string or comment is
 never split, so a long one can go past that. In rare cases a line does even
@@ -53,10 +87,13 @@ though a break further left would have made it fit. For example:
 
 ```sml
 val ready =
-  (((isConnected client andalso hasCapacity server)
-   andalso not (isDraining server))
-   andalso isAllowed user)
+  isConnected client
+  andalso hasCapacity server
+  andalso not (isDraining server)
+  andalso isAllowed user
 ```
+
+A chain of `andalso` or of `orelse` is broken before each one or not at all.
 
 Code that fits on a line is put on one line, except that these line breaks of
 the source are kept: before `|`, `else`, `handle` and `and`; after the `=` or
@@ -78,8 +115,9 @@ one blank line.
 **Strings** keep the spelling of the source, including one written over several
 lines with `\ ... \`.
 
-`string` raises `Parser.Parse` / `Lexer.Lex`
-on malformed input.
+`string` raises `Parser.Parse` / `Lexer.Lex` on malformed input. Before it
+returns, it parses its result and compares the syntax tree with that of the
+input; it raises `Fail` if they differ, so it never returns other code.
 
 ## Build & test
 
@@ -90,7 +128,7 @@ make all-tests   # both compilers
 make example     # format a messy sample program
 ```
 
-Both compilers report `220 passed, 0 failed` with byte-identical output. The
+Both compilers report `312 passed, 0 failed` with byte-identical output. The
 suite is the idempotence property `fmt (fmt x) = fmt x` over a fixture corpus,
 the same corpus with a comment before every token and at several widths, and
 exact renderings.
@@ -107,7 +145,7 @@ val answer=gcd 48 36 end
 
 formatted (Format.string):
 structure Math = struct
-  fun gcd a b = if (b = 0) then a else gcd b (a mod b)
+  fun gcd a b = if b = 0 then a else gcd b (a mod b)
   val answer = gcd 48 36
 end
 idempotent (fmt (fmt x) = fmt x): yes
