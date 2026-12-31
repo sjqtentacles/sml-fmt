@@ -158,13 +158,13 @@ struct
                  (lines ["fun f x = case x of", "  (* none *)", "  0 => 1 (* zero *)",
                          "  (* some *)", "| n => n"],
                   lines ["fun f x = case x of", "    (* none *)", "    0 => 1 (* zero *)",
-                         "    (* some *)", "    | n => n"])
+                         "  (* some *)", "  | n => n"])
       val () = checkBoth "before let"
                  (lines ["fun f x =", "  (* why *)", "  let", "    (* a *)",
                          "    val a = 1", "  in", "    a (* b *)", "    (* c *)", "  end"],
-                  lines ["fun f x =", "    (* why *)", "    let", "      (* a *)",
-                         "      val a = 1", "    in", "      a (* b *)", "      (* c *)",
-                         "    end"])
+                  lines ["fun f x =", "  (* why *)", "  let", "    (* a *)",
+                         "    val a = 1", "  in", "    a (* b *)", "    (* c *)",
+                         "  end"])
       val () = checkBoth "in empty blocks"
                  (lines ["structure S = struct (* a *) end", "signature T = sig",
                          "(* b *)", "end"],
@@ -175,6 +175,11 @@ struct
                          "val x = 1 end"],
                   lines ["structure S = struct", "  (* a", "       b", "", "     c *)",
                          "  val x = 1", "end"])
+      val () = checkBoth "later lines keep their shape at the left edge"
+                 (lines ["structure S = struct", "            (* a", "   b", "     c *)",
+                         "val x = 1 end"],
+                  lines ["structure S = struct", "  (* a", "b", "  c *)", "  val x = 1",
+                         "end"])
       val () = checkBoth "comment openers in strings"
                  ("val s = \"(* no *)\" (* yes \" *)", "val s = \"(* no *)\" (* yes \" *)\n")
       val () = checkBoth "punned pattern and default fixity"
@@ -222,6 +227,128 @@ struct
                   lines ["structure S : T where type t = int = struct",
                          "  structure U : V = W", "  and X : Z = Y", "end"])
 
+      val () = section "blank lines"
+      val () = checkBoth "one is kept, more become one"
+                 (lines ["", "val a = 1", "val b = 2", "", "val c = 3", "", "  ", "",
+                         "val d = 4", "", ""],
+                  lines ["val a = 1", "val b = 2", "", "val c = 3", "", "val d = 4"])
+      val () = checkBoth "after a semicolon"
+                 ("val a = 1;\n\nval b = 2\n\n;val c = 3",
+                  "val a = 1\n\nval b = 2\n\nval c = 3\n")
+      val () = checkBoth "in blocks"
+                 (lines ["signature S = sig", "", "type t", "", "val x : t end",
+                         "local val a = 1", "", "val b = 2 in", "val c = 3", "",
+                         "val d = 4 end"],
+                  lines ["signature S = sig", "", "  type t", "", "  val x : t", "end",
+                         "local", "  val a = 1", "", "  val b = 2", "in", "  val c = 3",
+                         "", "  val d = 4", "end"])
+      val () = checkBoth "between clauses, arms and items"
+                 (lines ["fun f 0 = 1", "", "| f n = case n of 1 => 2", "", "| _ => 3",
+                         "val x = (a;", "", "b)", "val y = [1,", "", "2]"],
+                  lines ["fun f 0 = 1", "", "  | f n = case n of", "        1 => 2", "",
+                         "      | _ => 3", "val x =", "  (a;", "", "   b)", "val y =",
+                         "  [1,", "", "   2]"])
+      val () = checkBoth "but not inside other expressions"
+                 ("val x =\n\n  f\n\n  a\n\n  +\n\n  b", "val x =\n  (f a + b)\n")
+      val () = checkBoth "after a structure whose ascription moves"
+                 ("structure S = A : T\n\nval x = 1", "structure S : T = A\n\nval x = 1\n")
+
+      val () = section "line breaks of the source"
+      val () = checkBoth "clauses"
+                 ("fun f 0 = 1\n| f n = n", "fun f 0 = 1\n  | f n = n\n")
+      val () = checkBoth "arms and else"
+                 (lines ["val x = case a of b => c", "| d => if e then f", "else g"],
+                  lines ["val x = case a of", "    b => c", "  | d =>", "      if e then f",
+                         "      else g"])
+      val () = checkBoth "after = and =>"
+                 ("fun f x =\nx\nval g = fn y =>\ny",
+                  "fun f x =\n  x\nval g = fn y =>\n  y\n")
+      val () = checkBoth "constructors"
+                 ("datatype t = A of int\n| B", "datatype t =\n    A of int\n  | B\n")
+      val () = checkBoth "an item on every line"
+                 ("val x =\n[a,\nb,\nc]\nval y = [a, b,\nc]",
+                  "val x =\n  [a,\n   b,\n   c]\nval y = [a, b, c]\n")
+      val () = checkBoth "struct under the binding"
+                 ("structure S =\nstruct\nval x = 1\nend",
+                  "structure S =\nstruct\n  val x = 1\nend\n")
+      val () = checkBoth "others are not kept"
+                 ("val\nx = f\na\n(b,\nc, d)", "val x = f a (b, c, d)\n")
+
+      val () = section "long lines"
+      fun letters n = CharVector.tabulate (n, fn _ => #"a")
+      val () = checkBoth "exactly 80 columns"
+                 ("val x = f " ^ letters 70, "val x = f " ^ letters 70 ^ "\n")
+      val () = checkBoth "one column more"
+                 ("val x = f " ^ letters 71, "val x =\n  f " ^ letters 71 ^ "\n")
+      val () = checkBoth "an application"
+                 ("val result = List.foldl (fn (item, total) => total + weightOf item * countOf item) initialTotal (itemsOf order)",
+                  lines ["val result =",
+                         "  List.foldl (fn (item, total) => (total + (weightOf item * countOf item)))",
+                         "    initialTotal (itemsOf order)"])
+      val () = checkBoth "a chain of operators"
+                 ("val ready = isConnected client andalso hasCapacity server andalso not (isDraining server) andalso isAllowed user",
+                  lines ["val ready =",
+                         "  (((isConnected client andalso hasCapacity server)",
+                         "   andalso not (isDraining server))",
+                         "   andalso isAllowed user)"])
+      val () = checkBoth "nested calls"
+                 ("val lenlo = String.implode (List.tabulate (8, fn i => Char.chr (Word64.toInt (Word64.andb (Word64.>> (bitlen, Word.fromInt (56 - i * 8)), 0wxff)))))",
+                  lines ["val lenlo =",
+                         "  String.implode",
+                         "    (List.tabulate (8, fn i =>",
+                         "         Char.chr (Word64.toInt (Word64.andb",
+                         "                                   (Word64.>>",
+                         "                                      (bitlen, Word.fromInt (56 - (i * 8))),",
+                         "                                    0wxff)))))"])
+      val () = checkBoth "a function whose head does not fit"
+                 ("val processAllIncomingRequests = fn Request {method = method, path = path, body = body} => method",
+                  lines ["val processAllIncomingRequests =",
+                         "  fn Request {method = method, path = path, body = body} => method"])
+      val () = checkBoth "if and else if"
+                 ("fun classify n = if n < smallestAcceptedValue then reject n else if n > largestAcceptedValue then reject (n - 1) else accept n",
+                  lines ["fun classify n =",
+                         "  if (n < smallestAcceptedValue) then reject n",
+                         "  else if (n > largestAcceptedValue) then reject (n - 1)",
+                         "  else accept n"])
+      val () = checkBoth "a case with handle"
+                 ("fun load path = (case readConfiguration path of SOME text => parse text | NONE => defaultConfiguration) handle IO.Io _ => fallback",
+                  lines ["fun load path =",
+                         "  (case readConfiguration path of",
+                         "       SOME text => parse text",
+                         "     | NONE => defaultConfiguration) handle IO.Io _ => fallback"])
+      val () = checkBoth "a record"
+                 ("val options = {timeout = 30, retries = 5, followRedirects = true, userAgent = \"example/1.0\", verify = true}",
+                  lines ["val options =", "  {timeout = 30,", "   retries = 5,",
+                         "   followRedirects = true,", "   userAgent = \"example/1.0\",",
+                         "   verify = true}"])
+      val () = checkBoth "small items fill the line"
+                 ("val primes = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89]",
+                  lines ["val primes =",
+                         "  [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71,",
+                         "   73, 79, 83, 89]"])
+      val () = checkBoth "a type"
+                 ("signature S = sig val unfold : ('seed -> ('element * 'seed) option) -> 'seed -> ('element -> 'result) -> 'result list end",
+                  lines ["signature S = sig",
+                         "  val unfold :",
+                         "      ('seed -> ('element * 'seed) option) -> 'seed -> ('element -> 'result)",
+                         "      -> 'result list", "end"])
+      val () = checkBoth "constructors on lines of their own"
+                 ("datatype shape = Circle of real | Rectangle of real * real | Polygon of (real * real) list | Empty",
+                  lines ["datatype shape =", "    Circle of real", "  | Rectangle of real * real",
+                         "  | Polygon of (real * real) list", "  | Empty"])
+      val () = checkBoth "a string stays whole"
+                 ("val s = \"" ^ letters 90 ^ "\"",
+                  "val s =\n  \"" ^ letters 90 ^ "\"\n")
+
+      val () = section "strings keep their spelling"
+      val () = checkBoth "escapes" ("val s = \"\\065\\^A\\u0041\"", "val s = \"\\065\\^A\\u0041\"\n")
+      val () = checkBoth "over several lines"
+                 (lines ["val s =", "    \"one \\", "    \\two\""],
+                  lines ["val s =", "  \"one \\", "  \\two\""])
+      val () = checkBoth "over several lines, after ="
+                 (lines ["val s = \"one \\", "        \\two\""],
+                  lines ["val s = \"one \\", "        \\two\""])
+
       (* every program of the corpus with a numbered comment, set off by each
          kind of white space in turn, before every token *)
       val () = section "a comment before every token"
@@ -255,6 +382,46 @@ struct
                               = Ast.eraseProgram (Parser.parseString s))
         end
       val () = List.app checkAll corpus
+
+      (* Every program of the corpus at several widths, with a line break or a
+         blank line at every third token in turn. Narrow widths break the line
+         wherever that is allowed. *)
+      val () = section "stable at every width"
+      fun fmtAt width s =
+        let val program = Parser.parseString s
+        in
+          FmtLayout.program
+            { width = width, program = program,
+              pieces = FmtComments.attach { source = s, printed = PpAst.ppProgram program } }
+        end
+      fun checkWidths (name, s) =
+        let
+          val tree = Ast.eraseProgram (Parser.parseString s)
+          (* the tokens as printed, which are one word each *)
+          val words = List.map #text (FmtComments.attach
+                        { source = s, printed = PpAst.ppProgram (Parser.parseString s) })
+          fun broken k =
+            let
+              fun go (_, []) = []
+                | go (i, w :: ws) =
+                    w :: (case (i + k) mod 6 of 0 => "\n" | 3 => "\n\n" | _ => " ")
+                    :: go (i + 1, ws)
+            in String.concat (go (0, words)) end
+          fun stable src width =
+            let val out = fmtAt width src
+            in fmtAt width out = out
+               andalso Ast.eraseProgram (Parser.parseString out) = tree
+               andalso List.all (fn l => l = "" orelse not (Char.isSpace
+                                           (String.sub (l, String.size l - 1))))
+                                (String.fields (fn c => c = #"\n") out)
+            end
+        in
+          check name (List.all (fn src => List.all (stable src) [1, 10, 20, 35, 50, 80, 1000])
+                               (s :: List.tabulate (6, broken)))
+        end
+      val () = List.app checkWidths corpus
+      val () = checkWidths ("comment and string of several lines",
+                 "val x = f (g ((* a\nb *) h i, j)) \"k \\\n\\l\" (m + n)")
 
       val () = section "character escapes out of range raise Lexer.Lex"
       fun raisesLex s = (ignore (fmt s); false) handle Lexer.Lex _ => true | _ => false
