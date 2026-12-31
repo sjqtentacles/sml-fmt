@@ -7,9 +7,8 @@
    either side of a structure's body; `ascribeFirst` moves it to the binding in
    both lists.
 
-   What is written between two tokens depends only on those tokens, the comments
-   between them and the line breaks around these. Formatted text gives the same
-   answer again, which is what keeps the formatter idempotent. *)
+   The breaks of the source are reported as they are. Which of them count is for
+   FmtLayout to say. *)
 
 structure FmtComments :> FMT_COMMENTS =
 struct
@@ -23,7 +22,10 @@ struct
   (* comments, each with the break before it, and the break after the last *)
   type run = (break * comment) list * break
 
-  type item = { tok : T.token, text : string, lead : run, trail : run }
+  (* `col` is the column in the source *)
+  type item = { tok : T.token, text : string, col : int, lead : run, trail : run }
+
+  type piece = { run : run, tok : T.token, text : string, col : int, space : bool }
 
   fun widest (Blank, _) = Blank
     | widest (_, Blank) = Blank
@@ -46,8 +48,8 @@ struct
 
   (* ---- reading ---- *)
 
-  (* the tokens of `s` as (token, start, end, column of the end); start and end
-     are offsets into `s` *)
+  (* the tokens of `s` as (token, start, end, span); start and end are offsets
+     into `s` *)
   fun offsets s =
     let
       val n = String.size s
@@ -57,7 +59,7 @@ struct
       val lineAt = starts (0, [0])
       fun offset ({ line, col } : Pos.pos) = Vector.sub (lineAt, line) + col
     in
-      List.map (fn (t, { lo, hi } : Pos.span) => (t, offset lo, offset hi, #col hi))
+      List.map (fn (t, sp as { lo, hi } : Pos.span) => (t, offset lo, offset hi, sp))
                (Lexer.tokenize s)
     end
 
@@ -116,22 +118,21 @@ struct
             else (none, (cs, last))
         | go (acc, (Space, c) :: rest) = go ((Space, c) :: acc, rest)
         | go (acc, rest as (k, _) :: _) = ((List.rev acc, k), (rest, last))
-    in if null cs then (none, none) else go ([], cs) end
+    in if null cs then ((cs, last), none) else go ([], cs) end
 
   (* the source's tokens, each with the comments that belong to it *)
   fun readSource s : item list =
     let
       fun go (_, []) = []
         | go (lead, [(t, _, _, _)]) =
-            [{ tok = t, text = "", lead = lead, trail = none }]
-        | go (lead, (t, lo, hi, col) :: (rest as (t2, lo2, _, _) :: _)) =
+            [{ tok = t, text = "", col = 0, lead = lead, trail = none }]
+        | go (lead, (t, lo, hi, sp : Pos.span) :: (rest as (t2, lo2, _, _) :: _)) =
             let
-              val gap = if lo2 - hi < 4 then none
-                        else readGap s (hi, lo2, col)
+              val gap = readGap s (hi, lo2, #col (#hi sp))
               val (trail, lead2) = split (t2, gap)
             in
               { tok = t, text = String.substring (s, lo, hi - lo),
-                lead = lead, trail = trail } :: go (lead2, rest)
+                col = #col (#lo sp), lead = lead, trail = trail } :: go (lead2, rest)
             end
       val toks = offsets s
       val first = case toks of (_, lo, _, _) :: _ => lo | [] => 0
@@ -249,9 +250,8 @@ struct
 
   (* ---- matching ---- *)
 
-  (* A printed token: `newline` tells whether it starts a line, `col` is then
-     its indentation and otherwise the number of spaces before it. *)
-  type printed = { tok : T.token, text : string, newline : bool, col : int }
+  (* a printed token, and the white space before it: a line break or a space *)
+  type printed = { tok : T.token, text : string, newline : bool, space : bool }
 
   fun readPrinted s : printed list =
     let
@@ -259,24 +259,36 @@ struct
         | go (prev, (t, lo, hi, _) :: rest) =
             let
               val white = String.substring (s, prev, lo - prev)
-              val newline = Char.contains white #"\n"
-              val col = String.size (List.last (String.fields (fn c => c = #"\n") white))
             in
               { tok = t, text = String.substring (s, lo, hi - lo),
-                newline = newline, col = col } :: go (hi, rest)
+                newline = Char.contains white #"\n",
+                space = white <> "" } :: go (hi, rest)
             end
     in go (0, offsets s) end
 
   (* The printed tokens, each with the comments to write before it. *)
-  fun place (source : item list, printed : printed list) : (run * printed) list =
+  fun place (source : item list, printed : printed list) : piece list =
     let
+      fun piece (run, { tok, text, space, ... } : printed) : piece =
+        { run = run, tok = tok, text = text, col = 0, space = space }
+      (* Constants keep the spelling of the source, so a string that goes on
+         over several lines still does. *)
+      fun matched (run, s : item, p : printed) : piece =
+        case #tok s of
+            T.STRING _ => { run = run, tok = #tok p, text = #text s, col = #col s,
+                            space = #space p }
+          | T.CHAR _ => { run = run, tok = #tok p, text = #text s, col = #col s,
+                          space = #space p }
+          | _ => piece (run, p)
+
       (* `waiting` holds comments until their place is known, `opened` holds
          the added openers met meanwhile: comments go in front of those. *)
       fun emit (opened, run, out) =
         case List.rev opened of
             [] => (run, out)
           | p :: rest =>
-              (none, List.foldl (fn (q, out) => (none, q) :: out) ((run, p) :: out) rest)
+              (none, List.foldl (fn (q, out) => piece (none, q) :: out)
+                                (piece (run, p) :: out) rest)
 
       (* for each open block, whether the printer added its struct and end *)
       val blocks = ref ([] : bool list)
@@ -312,7 +324,7 @@ struct
                   val (run, out) = emit (opened, append (waiting, #lead s), out)
                 in
                   if #tok p = T.END then leave () else enter (#tok p, false);
-                  go (ss', ps', #trail s, [], (run, p) :: out)
+                  go (ss', ps', #trail s, [], matched (run, s, p) :: out)
                 end
               (* a source token that was not printed leaves its comments *)
               fun drop () =
@@ -321,9 +333,9 @@ struct
                  it, one that starts a phrase with the token after it *)
               fun addAfter k =
                 go (ss, List.drop (ps, k), waiting, opened,
-                    List.revAppend (List.map (fn q => (none, q)) (List.take (ps, k)), out))
+                    List.revAppend (List.map (fn q => piece (none, q)) (List.take (ps, k)), out))
               fun addEnd () =
-                (leave (); go (ss, ps', none, opened, (endLine waiting, p) :: out))
+                (leave (); go (ss, ps', none, opened, piece (endLine waiting, p) :: out))
               (* does `)` close the functor argument, or is it one to drop? *)
               fun endsArgument () =
                 (case !blocks of b :: _ => b | [] => false) andalso
@@ -357,149 +369,18 @@ struct
             end
       val placed = go (source, printed, none, [], [])
     in
-      if List.map #2 placed = printed then placed
+      if List.map #tok placed = List.map #tok printed then placed
       else raise Fail "FmtComments: tokens out of order"
     end
 
-  (* ---- writing ---- *)
-
-  fun spaces k = CharVector.tabulate (Int.max (k, 0), fn _ => #" ")
-
-  (* Move the second and later lines of a comment as far as its first line
-     moved. Lines indented with tabs, and blank ones, are left alone. *)
-  fun shift by text =
-    let
-      fun line l =
-        let
-          val body = Substring.dropl (fn c => c = #" ") (Substring.full l)
-          val indent = String.size l - Substring.size body
-        in
-          case Substring.first body of
-              NONE => l
-            | SOME c => if Char.isSpace c then l
-                        else spaces (indent + by) ^ Substring.string body
-        end
-    in
-      if by = 0 then text
-      else
-        case String.fields (fn c => c = #"\n") text of
-            first :: rest => String.concatWith "\n" (first :: List.map line rest)
-          | [] => text
-    end
-
-  fun opener t =
-    case t of T.LPAREN => true | T.LBRACK => true | T.LBRACE => true | _ => false
-  fun hugsLeft t =
-    case t of
-        T.RPAREN => true | T.RBRACK => true | T.RBRACE => true
-      | T.COMMA => true | T.SEMICOLON => true
-      | _ => false
-
-  (* A comment can force a line break inside what the printer put on one line.
-     The rest of that line, and the blocks opened on it, are then indented by
-     `hang` more. *)
-  val hang = 4
-
-  (* state while writing:
-       col     current column
-       indent  indentation of the current printed line
-       base    the same as the printer had it
-       broken  whether a comment has broken that line
-       shifts  for each open block, how far its lines are moved right *)
-  type state = { col : int, indent : int, base : int, broken : bool, shifts : int list }
-
-  fun write items =
-    let
-      fun gap (prev, (cs, last) : run, p : printed, st : state) =
-        let
-          val { col, indent, base, broken, shifts } = st
-          val here = indent + (if broken then hang else 0)
-          val inner = case shifts of k :: _ => k | [] => 0
-          val atEnd = #tok p = T.EOF
-          val emptyBlock = not (#newline p) andalso #tok p = T.END
-                           andalso (prev = SOME T.STRUCT orelse prev = SOME T.SIG)
-          val startsLine = #newline p orelse atEnd orelse prev = NONE
-          val tokIndent =
-            if atEnd then 0
-            else if startsLine then #col p + inner
-            else if emptyBlock then here
-            else indent + hang
-          val comIndent =
-            if #tok p = T.END orelse #tok p = T.IN then tokIndent + 2 else tokIndent
-
-          val (cs, last) =
-            case (prev, cs) of
-                (_, []) => (cs, if startsLine andalso prev <> NONE then Line else Space)
-              | (NONE, (_, c) :: rest) => ((Space, c) :: rest, last)
-              | (SOME _, (k, c) :: rest) =>
-                  if startsLine andalso last = Space
-                     andalso List.all (fn (k, _) => k = Space) cs
-                  then ((Line, c) :: rest, last)
-                  else (cs, last)
-          val last = if atEnd then Line else last
-          val breaks = last <> Space orelse List.exists (fn (k, _) => k <> Space) cs
-
-          fun sep (Space, _, tight, col) = if tight then ("", col) else (" ", col + 1)
-            | sep (Line, ind, _, _) = ("\n" ^ spaces ind, ind)
-            | sep (Blank, ind, _, _) = ("\n\n" ^ spaces ind, ind)
-          fun comments ([], _, col, out) = (col, out)
-            | comments ((k, c : comment) :: rest, tight, col, out) =
-                let
-                  (* a comment that shares the token's line is indented like it *)
-                  val ind = if List.all (fn (k, _) => k = Space) rest
-                               andalso last = Space
-                            then tokIndent else comIndent
-                  val (white, col) = sep (k, ind, tight, col)
-                  val text = shift (col - #col c) (#text c)
-                  val col' = CharVector.foldl
-                               (fn (ch, k) => if ch = #"\n" then 0 else k + 1) col text
-                in comments (rest, false, col', text :: white :: out) end
-          val firstTight = case prev of NONE => true | SOME t => opener t
-          val (col, out) = comments (cs, firstTight, col, [])
-          val (white, col) =
-            case cs of
-                [] => if startsLine then sep (last, tokIndent, true, col)
-                      else (spaces (#col p), col + #col p)
-              | _ => sep (last, tokIndent, hugsLeft (#tok p), col)
-          val st =
-            if startsLine then
-              { col = col, indent = tokIndent, base = #col p, broken = false,
-                shifts = shifts }
-            else
-              { col = col, indent = indent, base = base, shifts = shifts,
-                broken = broken orelse (breaks andalso not emptyBlock) }
-        in (white :: out, st) end
-
-      fun go (_, _, [], out) = String.concat (List.rev out)
-        | go (prev, st, (run, p) :: rest, out) =
-            let
-              val (white, { col, indent, base, broken, shifts }) = gap (prev, run, p, st)
-              val shifts =
-                case #tok p of
-                    T.END => (case shifts of _ :: ks => ks | [] => [])
-                  | t =>
-                      if opensBlock t
-                      then (indent - base + (if broken then hang else 0)) :: shifts
-                      else shifts
-            in
-              go (SOME (#tok p),
-                  { col = col + String.size (#text p), indent = indent, base = base,
-                    broken = broken, shifts = shifts },
-                  rest, #text p :: white @ out)
-            end
-    in
-      go (NONE, { col = 0, indent = 0, base = 0, broken = false, shifts = [] }, items, [])
-    end
-
-  fun restore { source, printed } =
+  fun attach { source, printed } =
     let
       fun trailTogether (b : item, a : item) =
-        ({ tok = #tok b, text = #text b, lead = #lead b,
+        ({ tok = #tok b, text = #text b, col = #col b, lead = #lead b,
            trail = append (#trail b, #trail a) },
-         { tok = #tok a, text = #text a, lead = #lead a, trail = none })
+         { tok = #tok a, text = #text a, col = #col a, lead = #lead a, trail = none })
     in
-      write (place (ascribeFirst (#tok, trailTogether) (readSource source),
-                    ascribeFirst (#tok, fn both => both)
-                                 (readPrinted (printed ^ "\n"))))
+      place (ascribeFirst (#tok, trailTogether) (readSource source),
+             ascribeFirst (#tok, fn both => both) (readPrinted (printed ^ "\n")))
     end
 end

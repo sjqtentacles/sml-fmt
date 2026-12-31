@@ -7,5 +7,9 @@ $(SML_LIB)/basis/basis.mlb
 
 comments.sig
 comments.sml
+doc.sig
+doc.sml
+layout.sig
+layout.sml
 fmt.sig
 fmt.sml
